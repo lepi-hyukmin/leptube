@@ -48,6 +48,8 @@ class SpikeService : Service() {
     private var paused = false
     private var lastTrackKey: String? = null
     private var lastPlaying: Boolean? = null
+    private var lastLaunchedId: String? = null
+    private var lastConfirmedKey: String? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
     private val tick = object : Runnable {
@@ -128,28 +130,39 @@ class SpikeService : Service() {
         val snapshot = watcher.current(now)
         logChanges(snapshot)
         val action = decider.decide(snapshot, queue.toList(), paused, now)
+        logConfirmation(snapshot)
         if (action is AdvanceAction.Launch) {
-            val reason = when {
-                snapshot == null -> "재생 중인 곡 없음"
-                snapshot.durationMs - snapshot.positionMs <= 1_000 -> "곡 끝나기 직전 (${snapshot.positionMs}/${snapshot.durationMs}ms)"
-                else -> "자동재생 곡 끊기 (${snapshot.title})"
-            }
-            SpikeLog.log("다음 곡 열기 판단: $reason")
-            launchFirst()
+            SpikeLog.log("다음 곡 열기 판단: ${action.reason} (지금 곡: ${snapshot?.title ?: "없음"}, ${snapshot?.positionMs}/${snapshot?.durationMs}ms)")
+            launchFirst(snapshot)
         }
     }
 
-    private fun launchFirst() {
+    private fun launchFirst(current: PlayerSnapshot?) {
         val id = queue.removeFirstOrNull() ?: return
         publishQueue()
         YoutubeLauncher.launch(this, id)
-        decider.onLaunched(id, SystemClock.elapsedRealtime())
+        lastLaunchedId = id
+        decider.onLaunched(id, current?.trackKey, SystemClock.elapsedRealtime())
+    }
+
+    /** 연 곡이 실제로 유튜브에 떴는지 로그로 남긴다. 안드로이드 12는 백그라운드 열기를 막아도 예외를 내지 않아서 이 로그로만 구분할 수 있다. */
+    private fun logConfirmation(snapshot: PlayerSnapshot?) {
+        val confirmed = decider.confirmedTrackKey
+        if (confirmed != null && confirmed != lastConfirmedKey) {
+            val idMatch = when (snapshot?.mediaId) {
+                null -> "mediaId 없음"
+                lastLaunchedId -> "mediaId 일치"
+                else -> "mediaId 불일치(${snapshot.mediaId})"
+            }
+            SpikeLog.log("우리 곡 확인: \"${snapshot?.title}\" key=$confirmed 연 ID=$lastLaunchedId ($idMatch)")
+        }
+        lastConfirmedKey = confirmed
     }
 
     private fun skip() {
         if (queue.isNotEmpty()) {
             SpikeLog.log("건너뛰기: 대기열 첫 곡 열기")
-            launchFirst()
+            launchFirst(watcher.current(SystemClock.elapsedRealtime()))
         } else {
             SpikeLog.log("건너뛰기: 대기열 비어 있어 유튜브 다음 곡")
             watcher.skipToNext()

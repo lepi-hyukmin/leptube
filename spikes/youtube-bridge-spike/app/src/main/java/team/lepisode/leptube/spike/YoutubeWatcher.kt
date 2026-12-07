@@ -77,22 +77,32 @@ class YoutubeWatcher(private val context: Context) {
     /** 메타데이터와 extras의 모든 키·값. 추천 곡의 영상 ID를 얻을 수 있는지(T9) 확인하는 용도. */
     fun dumpMetadata(): String {
         val c = controller ?: return "(세션 없음)"
+        // 유튜브가 넣은 Bundle을 풀다 BadParcelableException 등이 나도 서비스가 죽지 않도록 부분마다 따로 감싼다.
         val parts = mutableListOf<String>()
-        c.metadata?.let { md ->
-            for (key in md.keySet()) {
+        parts += safely("metadata") {
+            val md = c.metadata ?: return@safely listOf("metadata 없음")
+            md.keySet().map { key ->
                 val value = md.getText(key)?.toString()
                     ?: md.getLong(key).takeIf { it != 0L }?.toString()
                     ?: md.getBitmap(key)?.let { "bitmap ${it.width}x${it.height}" }
                     ?: "?"
-                parts += "$key=$value"
+                "$key=$value"
             }
         }
-        c.extras?.let { extras -> for (key in extras.keySet()) parts += "extras.$key=${extras.get(key)}" }
-        c.playbackState?.extras?.let { extras -> for (key in extras.keySet()) parts += "state.extras.$key=${extras.get(key)}" }
-        parts += "queueTitle=${c.queueTitle}"
-        parts += "queueSize=${c.queue?.size}"
+        parts += safely("extras") { c.extras?.let { b -> b.keySet().map { "extras.$it=${b.get(it)}" } } ?: emptyList() }
+        parts += safely("state.extras") {
+            c.playbackState?.extras?.let { b -> b.keySet().map { "state.extras.$it=${b.get(it)}" } } ?: emptyList()
+        }
+        parts += safely("queue") { listOf("queueTitle=${c.queueTitle}", "queueSize=${c.queue?.size}") }
         return parts.joinToString(", ")
     }
+
+    private fun safely(label: String, block: () -> List<String>): List<String> =
+        try {
+            block()
+        } catch (e: Exception) {
+            listOf("($label 덤프 실패: ${e.javaClass.simpleName} ${e.message})")
+        }
 
     private fun send(label: String, action: (MediaController.TransportControls) -> Unit) {
         val c = controller

@@ -18,4 +18,9 @@ class PositionEstimatorTest {
     fun 음수가_되면_0으로_한다() {
         assertEquals(0L, PositionEstimator.estimate(-5, 0, 1f, false, 0))
     }
+
+    @Test
+    fun 갱신_시각을_모르면_위치를_그대로_둔다() {
+        assertEquals(10_000L, PositionEstimator.estimate(10_000, 0, 1f, true, 50_000))
+    }
 }
